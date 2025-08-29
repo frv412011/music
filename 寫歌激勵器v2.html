@@ -1,0 +1,599 @@
+<script type="text/javascript">
+        var gk_isXlsx = false;
+        var gk_xlsxFileLookup = {};
+        var gk_fileData = {};
+        function filledCell(cell) {
+          return cell !== '' && cell != null;
+        }
+        function loadFileData(filename) {
+        if (gk_isXlsx && gk_xlsxFileLookup[filename]) {
+            try {
+                var workbook = XLSX.read(gk_fileData[filename], { type: 'base64' });
+                var firstSheetName = workbook.SheetNames[0];
+                var worksheet = workbook.Sheets[firstSheetName];
+
+                // Convert sheet to JSON to filter blank rows
+                var jsonData = XLSX.utils.sheet_to_json(worksheet, { header: 1, blankrows: false, defval: '' });
+                // Filter out blank rows (rows where all cells are empty, null, or undefined)
+                var filteredData = jsonData.filter(row => row.some(filledCell));
+
+                // Heuristic to find the header row by ignoring rows with fewer filled cells than the next row
+                var headerRowIndex = filteredData.findIndex((row, index) =>
+                  row.filter(filledCell).length >= filteredData[index + 1]?.filter(filledCell).length
+                );
+                // Fallback
+                if (headerRowIndex === -1 || headerRowIndex > 25) {
+                  headerRowIndex = 0;
+                }
+
+                // Convert filtered JSON back to CSV
+                var csv = XLSX.utils.aoa_to_sheet(filteredData.slice(headerRowIndex)); // Create a new sheet from filtered array of arrays
+                csv = XLSX.utils.sheet_to_csv(csv, { header: 1 });
+                return csv;
+            } catch (e) {
+                console.error(e);
+                return "";
+            }
+        }
+        return gk_fileData[filename] || "";
+        }
+        </script><!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>寫歌激勵器</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Comic+Neue:wght@400;700&display=swap');
+        body {
+            font-family: 'Comic Neue', cursive;
+            background: linear-gradient(to bottom, #f0f9ff, #e6fff6);
+        }
+        .card {
+            border: 2px solid #38b2ac;
+            box-shadow: 0 2px 6px rgba(0, 128, 128, 0.15);
+        }
+        @keyframes bounce {
+            0% { transform: scale(1); }
+            50% { transform: scale(1.15); }
+            100% { transform: scale(1); }
+        }
+        .bounce-button:hover {
+            animation: bounce 0.2s ease-in-out;
+        }
+        .progress-bar {
+            transition: width 0.5s ease-in-out;
+            background: linear-gradient(to right, #38b2ac, #68d391);
+        }
+        input[type=number]::-webkit-inner-spin-button,
+        input[type=number]::-webkit-outer-spin-button {
+            -webkit-appearance: none;
+            margin: 0;
+        }
+        input[type=number] {
+            -moz-appearance: textfield;
+        }
+        #my-count-display {
+            cursor: pointer;
+        }
+        #main-content {
+            position: fixed;
+            top: 0;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 100%;
+            max-width: 28rem;
+            z-index: 10;
+            background: white;
+        }
+        #song-list-container {
+            margin-top: 0; /* 動態計算 */
+            max-height: calc(100vh - 24rem);
+            overflow-y: auto;
+            width: 100%;
+            max-width: 28rem;
+        }
+        #song-input-modal {
+            z-index: 20;
+        }
+        .marquee {
+            white-space: nowrap;
+            overflow: hidden;
+            display: inline-block;
+            animation: marquee 20s linear infinite;
+        }
+        @keyframes marquee {
+            0% { transform: translateX(100%); }
+            100% { transform: translateX(-100%); }
+        }
+    </style>
+</head>
+<body class="flex flex-col items-center min-h-screen">
+    <div class="card max-w-md w-full">
+        <div id="main-content" class="p-4">
+            <h1 class="text-4xl font-bold text-center mb-3">寫歌激勵器</h1>
+            <div class="space-y-2">
+                <div class="text-xl text-gray-800 text-center">
+                    <span class="font-bold">現在時間</span>
+                    <div id="now-time" class="text-green-600"></div>
+                </div>
+                <div class="grid grid-cols-2 gap-2 text-xl text-gray-800">
+                    <div class="text-center">
+                        <span class="font-bold">我的創作數量</span>
+                        <div class="flex justify-center mt-1">
+                            <div id="my-count-display" class="text-5xl text-green-600 font-bold">0</div>
+                            <input id="my-count-input" type="number" min="0" value="0" class="hidden w-20 p-2 bg-gray-50 text-green-600 border border-blue-400 rounded text-xl focus:outline-none focus:ring-1 focus:ring-blue-400">
+                            <button id="add-btn" class="ml-2 bg-blue-500 text-white py-2 px-4 rounded bounce-button hover:bg-blue-600 transition duration-200 text-xl">+1</button>
+                        </div>
+                    </div>
+                    <div class="text-center">
+                        <span class="font-bold">張簡的創作數量</span>
+                        <div class="mt-1 text-5xl text-green-600 font-bold" id="friend-count">計算中...</div>
+                    </div>
+                </div>
+                <div class="text-xl text-gray-800 text-center">
+                    <span class="font-bold">預計達成日</span>
+                    <div id="chase-date" class="text-green-600">計算中...</div>
+                </div>
+                <div class="text-xl text-gray-800">
+                    <span class="font-bold text-center block">完成進度</span>
+                    <div class="flex items-center mt-1 justify-center">
+                        <div class="w-3/4 bg-gray-200 rounded-full h-4">
+                            <div id="progress-bar" class="progress-bar h-4 rounded-full" style="width: 0%"></div>
+                        </div>
+                        <span id="progress-text" class="ml-2 text-base text-green-600"></span>
+                    </div>
+                </div>
+                <div class="text-base text-blue-600 mt-1 text-center overflow-hidden">
+                    <span id="motivation-text" class="marquee"></span>
+                </div>
+            </div>
+        </div>
+        <div id="song-list-container" class="p-4">
+            <div class="flex items-center justify-between mb-2">
+                <h2 class="text-xl font-bold text-center text-blue-600">歌曲列表</h2>
+                <button id="reset-btn" class="bg-blue-500 text-white py-1 px-3 rounded bounce-button hover:bg-blue-600 transition duration-200 text-xl font-bold">Reset</button>
+            </div>
+            <table id="song-list" class="w-full text-sm text-gray-800">
+                <thead>
+                    <tr class="border-b">
+                        <th class="py-1 text-center">序號</th>
+                        <th class="py-1 text-center">歌曲名</th>
+                        <th class="py-1 text-center">交歌日期</th>
+                        <th class="py-1 text-center">創作時長</th>
+                    </tr>
+                </thead>
+                <tbody id="song-list-body"></tbody>
+            </table>
+        </div>
+    </div>
+    <div id="song-input-modal" class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center hidden">
+        <div class="bg-white p-4 rounded-lg max-w-sm w-full card">
+            <h2 class="text-xl font-bold text-blue-600 mb-2 text-center">新增歌曲</h2>
+            <div class="space-y-2">
+                <div>
+                    <label class="text-base text-gray-800">歌曲名</label>
+                    <input id="song-name" type="text" class="w-full p-2 bg-gray-50 border border-blue-400 rounded text-base focus:outline-none focus:ring-1 focus:ring-blue-400">
+                </div>
+                <div class="flex justify-end space-x-2">
+                    <button id="cancel-song" class="bg-gray-400 text-white py-1 px-3 rounded hover:bg-gray-500">取消</button>
+                    <button id="submit-song" class="bg-blue-500 text-white py-1 px-3 rounded hover:bg-blue-600">確認</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const startDate = new Date('2025-08-29');
+        const friendStartSongs = 647;
+        const friendRate = 1 / 14; // songs per day
+
+        const colorSchemes = [
+            { bg: 'linear-gradient(to bottom, #f0f9ff, #e6fff6)', border: '#38b2ac', text: '#38b2ac', button: '#38b2ac', buttonHover: '#2c9b8f', progress: 'linear-gradient(to right, #38b2ac, #68d391)' },
+            { bg: 'linear-gradient(to bottom, #fff3e0, #ffe8cc)', border: '#f97316', text: '#f97316', button: '#f97316', buttonHover: '#ea580c', progress: 'linear-gradient(to right, #f97316, #fb923c)' },
+            { bg: 'linear-gradient(to bottom, #e0f2fe, #bae6fd)', border: '#0284c7', text: '#0284c7', button: '#0284c7', buttonHover: '#0369a1', progress: 'linear-gradient(to right, #0284c7, #38bdf8)' },
+            { bg: 'linear-gradient(to bottom, #f3e8ff, #ddd6fe)', border: '#7c3aed', text: '#7c3aed', button: '#7c3aed', buttonHover: '#6d28d9', progress: 'linear-gradient(to right, #7c3aed, #a78bfa)' },
+            { bg: 'linear-gradient(to bottom, #fee2e2, #fef3c7)', border: '#dc2626', text: '#dc2626', button: '#dc2626', buttonHover: '#b91c1c', progress: 'linear-gradient(to right, #dc2626, #f87171)' },
+            { bg: 'linear-gradient(to bottom, #ecfdf5, #d1fae5)', border: '#15803d', text: '#15803d', button: '#15803d', buttonHover: '#166534', progress: 'linear-gradient(to right, #15803d, #34d399)' },
+            { bg: 'linear-gradient(to bottom, #fefcbf, #fff7ed)', border: '#d97706', text: '#d97706', button: '#d97706', buttonHover: '#b45309', progress: 'linear-gradient(to right, #d97706, #f59e0b)' },
+            { bg: 'linear-gradient(to bottom, #e0f2fe, #a5f3fc)', border: '#0e7490', text: '#0e7490', button: '#0e7490', buttonHover: '#0e4b5a', progress: 'linear-gradient(to right, #0e7490, #22d3ee)' },
+            { bg: 'linear-gradient(to bottom, #fce7f3, #ffe4e6)', border: '#db2777', text: '#db2777', button: '#db2777', buttonHover: '#be185d', progress: 'linear-gradient(to right, #db2777, #f472b6)' },
+            { bg: 'linear-gradient(to bottom, #ede9fe, #dbeafe)', border: '#6d28d9', text: '#6d28d9', button: '#6d28d9', buttonHover: '#5b21b6', progress: 'linear-gradient(to right, #6d28d9, #a78bfa)' },
+            { bg: 'linear-gradient(to bottom, #fef3c7, #fee2e2)', border: '#b91c1c', text: '#b91c1c', button: '#b91c1c', buttonHover: '#991b1b', progress: 'linear-gradient(to right, #b91c1c, #ef4444)' },
+            { bg: 'linear-gradient(to bottom, #ccfbf1, #99f6e4)', border: '#14b8a6', text: '#14b8a6', button: '#14b8a6', buttonHover: '#0d9488', progress: 'linear-gradient(to right, #14b8a6, #2dd4bf)' },
+            { bg: 'linear-gradient(to bottom, #fef9c3, #fef08a)', border: '#ca8a04', text: '#ca8a04', button: '#ca8a04', buttonHover: '#a16207', progress: 'linear-gradient(to right, #ca8a04, #eab308)' },
+            { bg: 'linear-gradient(to bottom, #dbeafe, #bfdbfe)', border: '#1e40af', text: '#1e40af', button: '#1e40af', buttonHover: '#1e3a8a', progress: 'linear-gradient(to right, #1e40af, #3b82f6)' },
+            { bg: 'linear-gradient(to bottom, #f3e8ff, #e9d5ff)', border: '#9333ea', text: '#9333ea', button: '#9333ea', buttonHover: '#7e22ce', progress: 'linear-gradient(to right, #9333ea, #c084fc)' },
+            { bg: 'linear-gradient(to bottom, #d1fae5, #a7f3d0)', border: '#16a34a', text: '#16a34a', button: '#16a34a', buttonHover: '#15803d', progress: 'linear-gradient(to right, #16a34a, #22c55e)' },
+            { bg: 'linear-gradient(to bottom, #ffedd5, #fed7aa)', border: '#ea580c', text: '#ea580c', button: '#ea580c', buttonHover: '#c2410c', progress: 'linear-gradient(to right, #ea580c, #fb923c)' },
+            { bg: 'linear-gradient(to bottom, #e0f2fe, #bae6fd)', border: '#0284c7', text: '#0284c7', button: '#0284c7', buttonHover: '#0369a1', progress: 'linear-gradient(to right, #0284c7, #38bdf8)' },
+            { bg: 'linear-gradient(to bottom, #fce7f3, #ffe4e6)', border: '#db2777', text: '#db2777', button: '#db2777', buttonHover: '#be185d', progress: 'linear-gradient(to right, #db2777, #f472b6)' },
+            { bg: 'linear-gradient(to bottom, #ede9fe, #ddd6fe)', border: '#7c3aed', text: '#7c3aed', button: '#7c3aed', buttonHover: '#6d28d9', progress: 'linear-gradient(to right, #7c3aed, #a78bfa)' },
+            { bg: 'linear-gradient(to bottom, #fee2e2, #fef3c7)', border: '#dc2626', text: '#dc2626', button: '#dc2626', buttonHover: '#b91c1c', progress: 'linear-gradient(to right, #dc2626, #f87171)' },
+            { bg: 'linear-gradient(to bottom, #ecfdf5, #d1fae5)', border: '#15803d', text: '#15803d', button: '#15803d', buttonHover: '#166534', progress: 'linear-gradient(to right, #15803d, #34d399)' },
+            { bg: 'linear-gradient(to bottom, #fefcbf, #fff7ed)', border: '#d97706', text: '#d97706', button: '#d97706', buttonHover: '#b45309', progress: 'linear-gradient(to right, #d97706, #f59e0b)' },
+            { bg: 'linear-gradient(to bottom, #e0f2fe, #a5f3fc)', border: '#0e7490', text: '#0e7490', button: '#0e7490', buttonHover: '#0e4b5a', progress: 'linear-gradient(to right, #0e7490, #22d3ee)' },
+            { bg: 'linear-gradient(to bottom, #fce7f3, #ffe4e6)', border: '#db2777', text: '#db2777', button: '#db2777', buttonHover: '#be185d', progress: 'linear-gradient(to right, #db2777, #f472b6)' },
+            { bg: 'linear-gradient(to bottom, #ede9fe, #dbeafe)', border: '#6d28d9', text: '#6d28d9', button: '#6d28d9', buttonHover: '#5b21b6', progress: 'linear-gradient(to right, #6d28d9, #a78bfa)' },
+            { bg: 'linear-gradient(to bottom, #ffedd5, #fed7aa)', border: '#ea580c', text: '#ea580c', button: '#ea580c', buttonHover: '#c2410c', progress: 'linear-gradient(to right, #ea580c, #fb923c)' },
+            { bg: 'linear-gradient(to bottom, #ecfdf5, #d1fae5)', border: '#16a34a', text: '#16a34a', button: '#16a34a', buttonHover: '#15803d', progress: 'linear-gradient(to right, #16a34a, #22c55e)' },
+            { bg: 'linear-gradient(to bottom, #e0f2fe, #bae6fd)', border: '#0284c7', text: '#0284c7', button: '#0284c7', buttonHover: '#0369a1', progress: 'linear-gradient(to right, #0284c7, #38bdf8)' },
+            { bg: 'linear-gradient(to bottom, #f3e8ff, #e9d5ff)', border: '#9333ea', text: '#9333ea', button: '#9333ea', buttonHover: '#7e22ce', progress: 'linear-gradient(to right, #9333ea, #c084fc)' },
+            { bg: 'linear-gradient(to bottom, #fee2e2, #fef3c7)', border: '#dc2626', text: '#dc2626', button: '#dc2626', buttonHover: '#b91c1c', progress: 'linear-gradient(to right, #dc2626, #f87171)' },
+            { bg: 'linear-gradient(to bottom, #ccfbf1, #99f6e4)', border: '#14b8a6', text: '#14b8a6', button: '#14b8a6', buttonHover: '#0d9488', progress: 'linear-gradient(to right, #14b8a6, #2dd4bf)' },
+            { bg: 'linear-gradient(to bottom, #fef9c3, #fef08a)', border: '#ca8a04', text: '#ca8a04', button: '#ca8a04', buttonHover: '#a16207', progress: 'linear-gradient(to right, #ca8a04, #eab308)' },
+            { bg: 'linear-gradient(to bottom, #dbeafe, #bfdbfe)', border: '#1e40af', text: '#1e40af', button: '#1e40af', buttonHover: '#1e3a8a', progress: 'linear-gradient(to right, #1e40af, #3b82f6)' },
+            { bg: 'linear-gradient(to bottom, #fce7f3, #ffe4e6)', border: '#db2777', text: '#db2777', button: '#db2777', buttonHover: '#be185d', progress: 'linear-gradient(to right, #db2777, #f472b6)' }
+        ];
+
+        const progressMotivationalMessages = [
+            // 0-25% (0-12): 起步階段，鼓勵踏出第一步，強調基礎與堅持
+            "第一首歌就是萬丈高樓的地基，加油！",
+            "每首歌都是一個腳印，繼續走下去！",
+            "創作的路才剛開始，別怕慢，穩穩走！",
+            "張簡從零開始，你的第一首歌就是傳奇的開端！",
+            "你的第一首歌，是夢想的起點！",
+            "創作要一步步來，你的基礎正在扎根！",
+            "別小看這幾首歌，它們是你夢想的根基！",
+            "一步一腳印，你的音樂正在成型！",
+            "每首歌都是你的故事，繼續寫下去！",
+            "創作是馬拉松，現在是你的起跑線！",
+            "你的才華正在發芽，繼續澆灌吧！",
+            "第一步最難，你已經跨出去了，棒！",
+            "你的音樂正在開花，堅持下去！",
+            // 25-50% (13-25): 進展顯著，鼓勵堅持，提醒加速
+            "你已經走了四分之一，繼續堆疊你的夢想！",
+            "每首歌都讓你更接近目標，保持熱情！",
+            "萬丈高樓正在蓋，別停下你的創作！",
+            "你的進度讓人驚訝，繼續衝刺吧！",
+            "堅持寫歌，你正在打造屬於自己的傳奇！",
+            "每首歌都是你的里程碑，繼續前進！",
+            "你的創作能量滿滿，別讓它停下！",
+            "半途了，別鬆懈，繼續堆砌你的高樓！",
+            "你的努力讓音樂更有溫度，繼續吧！",
+            "每首歌都是你的戰利品，繼續累積！",
+            "創作的火花正在燃燒，別讓它熄滅！",
+            "你的進度很棒，加速點，夢想更近了！",
+            "張簡說創作要規律，你正在做到！加油！",
+            // 50-75% (26-37): 中場突破，激勵衝刺，帶點幽默
+            "你已經追到一半，繼續讓你的音樂發光！",
+            "萬丈高樓已見雛形，繼續堆疊你的夢想！",
+            "你的歌曲數量正在起飛，繼續衝！",
+            "每首歌都讓你更接近目標，別停下！",
+            "半路了，別偷懶，你的音樂在等你！",
+            "你的創作速度讓人佩服，繼續保持！",
+            "每首歌都是你的勝利，繼續征服！",
+            "你的音樂正在發光，世界在看你！",
+            "創作的路不輕鬆，但你已經走了一半！",
+            "你的歌曲像高樓，越蓋越高，加油！",
+            "半場休息？開玩笑！繼續寫你的傳奇！",
+            "張簡的《有一種悲傷》很棒，但你的歌更動人！",
+            // 75-100% (38-50): 接近目標，激情鼓勵，帶點鞭策
+            "你快追上目標了！最後衝刺，別放棄！",
+            "萬丈高樓即將完工，你的傳奇即將誕生！",
+            "你的創作太猛，世界都在等你的下一首！",
+            "再幾首歌，你就能站上音樂的頂峰！",
+            "你的音樂讓人感動，繼續衝刺吧！",
+            "每首歌都是你的戰利品，繼續征服！",
+            "你的創作即將改寫規則，衝刺吧！",
+            "最後幾步，別讓你的夢想停下來！",
+            "你的音樂即將震驚世界，繼續衝！",
+            "張簡說創作要日常，你的日常超精彩！",
+            "勝利在望，別讓你的靈感偷懶！",
+            "你的音樂正在改變一切，衝吧！",
+            "最後一擊，你就是音樂的傳奇！"
+        ];
+
+        const rateMotivationalMessages = [
+            // >=1首/天 (0-12): 頂尖速度，高度讚揚
+            "一天一首！你是音樂界的閃電！",
+            "創作之神！你的速度讓人瞠目結舌！",
+            "每天一首，你的才華正在爆炸！",
+            "你的創作像火箭，勢不可擋！",
+            "一天一首？朋友，你是創作的傳奇！",
+            "你的速度讓音樂世界震驚，繼續衝！",
+            "創作狂人！每天一首，誰能擋你？",
+            "你的創作能量滿滿，繼續燃燒！",
+            "一天一首，你是音樂界的王者！",
+            "每天創作，你的夢想正在飛翔！",
+            "你的速度讓靈感都跟不上，棒！",
+            "創作火力全開，繼續稱霸音樂！",
+            "張簡聽到你的速度，已經開始冒汗了！",
+            // 0.5-1首/天 (13-25): 優秀速度，鼓勵保持
+            "每兩天一首，超棒！再快點就能稱霸！",
+            "你的節奏很穩，繼續保持這股熱情！",
+            "創作高手！再加速一點，夢想更近！",
+            "每兩天一首，你正在逼近頂峰！",
+            "你的速度很讚，繼續讓音樂發光！",
+            "穩穩前進，你的創作越來越強！",
+            "每兩天一首，你的音樂正在閃耀！",
+            "這節奏很棒，繼續堆疊你的傳奇！",
+            "你的創作能量滿滿，繼續衝刺！",
+            "穩健創作，夢想正在一步步實現！",
+            "你的速度讓人佩服，再快點吧！",
+            "每兩天一首，你正在打造奇蹟！",
+            "創作節奏超讚，繼續向前衝！",
+            // 1/14-0.5首/天 (26-37): 穩健但需加速，帶點鞭策
+            "每週一首，不錯！但再快點才能稱王！",
+            "你的創作很穩，但速度得再加把勁！",
+            "每週一首，很好！加速點，夢想更近！",
+            "創作節奏可以，但要讓靈感跑更快！",
+            "每週一首，穩紮穩打，但別鬆懈！",
+            "你的音樂很棒，但速度得再提升！",
+            "每週一首，很好，但你的夢想在催你！",
+            "創作要日常，別讓靈感偷懶！",
+            "每週一首，棒！但得加快腳步了！",
+            "你的創作有潛力，加速追夢吧！",
+            "穩健創作，但你的靈感可以更猛！",
+            "張簡每兩週一首，你得更快才能超他！",
+            // <1/14首/天 (38-50): 警醒與激勵，帶幽默
+            "兩週一首？穩，但得加速追夢啦！",
+            "你的音樂很棒，但速度得加點油！",
+            "別偷懶，靈感可不會自己跑來！",
+            "兩週一首，OK，但夢想等不及了！",
+            "你的才華在等你，別讓它睡著！",
+            "創作太慢？你的靈感在抗議了！",
+            "兩週一首？朋友，夢想在催你快跑！",
+            "別讓靈感睡大覺，動起來吧！",
+            "創作慢吞吞？你的音樂在喊救命！",
+            "你的才華在等你，別讓它失望！",
+            "兩週一首，穩，但得點燃創作火花！",
+            "靈感跑哪去了？快去把它抓回來！",
+            "張簡說：創作是日常，別睡過頭了！"
+        ];
+
+        const storageKey = 'chaseHistory';
+        let history = JSON.parse(localStorage.getItem(storageKey)) || { count: 0, timestamps: [], songs: [] };
+
+        function saveHistory() {
+            localStorage.setItem(storageKey, JSON.stringify(history));
+        }
+
+        function updateColors() {
+            const userSongs = parseInt(document.getElementById('my-count-input').value) || 0;
+            const colorIndex = userSongs >= 500 ? Math.floor(Math.random() * 50) : Math.floor(userSongs / 10);
+            const colors = colorSchemes[colorIndex];
+            document.body.style.background = colors.bg;
+            document.querySelector('.card').style.borderColor = colors.border;
+            document.querySelector('.card').style.background = colors.bg.includes('f0f9ff') ? 'white' : colorSchemes[colorIndex].bg.split(',')[0] + ')';
+            document.querySelectorAll('.font-bold').forEach(el => el.style.color = colors.text);
+            document.getElementById('add-btn').style.backgroundColor = colors.button;
+            document.getElementById('add-btn').style.setProperty('--tw-bg-opacity', '1');
+            document.getElementById('add-btn').addEventListener('mouseover', () => {
+                document.getElementById('add-btn').style.backgroundColor = colors.buttonHover;
+            });
+            document.getElementById('add-btn').addEventListener('mouseout', () => {
+                document.getElementById('add-btn').style.backgroundColor = colors.button;
+            });
+            document.getElementById('reset-btn').style.backgroundColor = colors.button;
+            document.getElementById('reset-btn').style.setProperty('--tw-bg-opacity', '1');
+            document.getElementById('reset-btn').addEventListener('mouseover', () => {
+                document.getElementById('reset-btn').style.backgroundColor = colors.buttonHover;
+            });
+            document.getElementById('reset-btn').addEventListener('mouseout', () => {
+                document.getElementById('reset-btn').style.backgroundColor = colors.button;
+            });
+            document.getElementById('progress-bar').style.background = colors.progress;
+            document.getElementById('my-count-input').style.borderColor = colors.button;
+            document.getElementById('my-count-input').style.setProperty('--tw-ring-color', colors.button);
+            document.querySelector('#song-input-modal .card').style.borderColor = colors.border;
+            document.querySelector('#song-input-modal .card').style.background = colors.bg.includes('f0f9ff') ? 'white' : colorSchemes[colorIndex].bg.split(',')[0] + ')';
+            document.querySelector('#song-input-modal .bg-blue-500').style.backgroundColor = colors.button;
+            document.querySelector('#song-input-modal .bg-blue-500').addEventListener('mouseover', () => {
+                document.querySelector('#song-input-modal .bg-blue-500').style.backgroundColor = colors.buttonHover;
+            });
+            document.querySelector('#song-input-modal .bg-blue-500').addEventListener('mouseout', () => {
+                document.querySelector('#song-input-modal .bg-blue-500').style.backgroundColor = colors.button;
+            });
+            document.querySelector('#song-input-modal .border-blue-400').style.borderColor = colors.button;
+            document.querySelector('#song-input-modal .focus\\:ring-blue-400').style.setProperty('--tw-ring-color', colors.button);
+            document.querySelector('#song-input-modal .text-blue-600').style.color = colors.text;
+        }
+
+        function updateTime() {
+            const now = new Date();
+            const year = now.getFullYear();
+            const month = String(now.getMonth() + 1).padStart(2, '0');
+            const day = String(now.getDate()).padStart(2, '0');
+            const hours = String(now.getHours()).padStart(2, '0');
+            const minutes = String(now.getMinutes()).padStart(2, '0');
+            const seconds = String(now.getSeconds()).padStart(2, '0');
+            document.getElementById('now-time').textContent = `${year}年${month}月${day}日 ${hours}:${minutes}:${seconds}`;
+        }
+
+        setInterval(updateTime, 1000);
+
+        function calculateFriendSongs() {
+            const now = new Date();
+            const daysPassed = (now - startDate) / (86400000);
+            return friendStartSongs + Math.floor(daysPassed / 14);
+        }
+
+        function calculateChaseDate() {
+            const now = new Date();
+            const daysPassed = (now - startDate) / (86400000);
+            const friendCurrent = friendStartSongs + Math.floor(daysPassed / 14);
+
+            const userSongs = parseInt(document.getElementById('my-count-input').value) || 0;
+
+            if (history.timestamps.length < 2 && userSongs === 0) {
+                return '需要更多創作數據（至少按兩次「+1」或輸入數量）';
+            }
+
+            let userRate = 0;
+            if (history.timestamps.length >= 2) {
+                const first = history.timestamps[0];
+                const last = history.timestamps[history.timestamps.length - 1];
+                const timeSpanDays = (last - first) / 86400000;
+                const songsAdded = history.timestamps.length - 1;
+                userRate = songsAdded / timeSpanDays;
+            }
+
+            if (userRate <= friendRate && userSongs <= friendCurrent) {
+                return '以目前速度，無法追上（你的創作速度需更快）';
+            }
+
+            const t = (friendCurrent - userSongs) / (userRate - friendRate);
+            if (t < 0) {
+                return '你已追上目標！';
+            }
+
+            const chaseTime = now.getTime() + t * 86400000;
+            const chaseDate = new Date(chaseTime);
+            return chaseDate.toLocaleDateString('zh-TW', { year: 'numeric', month: 'long', day: 'numeric' });
+        }
+
+        function formatDuration(ms) {
+            if (!ms) return '首次創作';
+            const days = Math.floor(ms / (86400000));
+            const hours = Math.floor((ms % 86400000) / 3600000);
+            const minutes = Math.floor((ms % 3600000) / 60000);
+            return `${days > 0 ? days + '天' : ''}${hours > 0 ? hours + '小時' : ''}${minutes > 0 ? minutes + '分' : ''}` || '不到1分';
+        }
+
+        function updateSongList() {
+            const tbody = document.getElementById('song-list-body');
+            tbody.innerHTML = '';
+            history.songs.sort((a, b) => b.id - a.id).forEach(song => {
+                const row = document.createElement('tr');
+                row.innerHTML = `
+                    <td class="py-1 text-center">${song.id}</td>
+                    <td class="py-1 text-center">${song.name || '-'}</td>
+                    <td class="py-1 text-center">${new Date(song.timestamp).toLocaleString('zh-TW', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' })}</td>
+                    <td class="py-1 text-center">${formatDuration(song.duration)}</td>
+                `;
+                tbody.appendChild(row);
+            });
+        }
+
+        function updateProgressBar() {
+            const userSongs = parseInt(document.getElementById('my-count-input').value) || 0;
+            const friendSongs = calculateFriendSongs();
+            const progress = Math.min((userSongs / friendSongs) * 100, 100);
+            document.getElementById('progress-bar').style.width = `${progress}%`;
+            document.getElementById('progress-text').textContent = `進度：${progress.toFixed(1)}%`;
+
+            let progressIndex = Math.floor(Math.random() * 13);
+            if (progress < 25) {
+                progressIndex += 0;
+            } else if (progress < 50) {
+                progressIndex += 13;
+            } else if (progress < 75) {
+                progressIndex += 26;
+            } else {
+                progressIndex += 38;
+            }
+
+            let userRate = 0;
+            if (history.timestamps.length >= 2) {
+                const first = history.timestamps[0];
+                const last = history.timestamps[history.timestamps.length - 1];
+                const timeSpanDays = (last - first) / 86400000;
+                const songsAdded = history.timestamps.length - 1;
+                userRate = songsAdded / timeSpanDays;
+            }
+
+            let rateIndex = Math.floor(Math.random() * (userRate >= 1 ? 13 : userRate >= 0.5 ? 13 : userRate >= 1/14 ? 12 : 13));
+            if (userRate >= 1) {
+                rateIndex += 0;
+            } else if (userRate >= 0.5) {
+                rateIndex += 13;
+            } else if (userRate >= 1/14) {
+                rateIndex += 26;
+            } else {
+                rateIndex += 38;
+            }
+
+            document.getElementById('motivation-text').innerHTML = `${progressMotivationalMessages[progressIndex]}&nbsp;&nbsp;${rateMotivationalMessages[rateIndex]}`;
+        }
+
+        function updateListPosition() {
+            const mainContent = document.getElementById('main-content');
+            const songListContainer = document.getElementById('song-list-container');
+            const mainHeight = mainContent.offsetHeight;
+            songListContainer.style.marginTop = `${mainHeight}px`;
+            songListContainer.style.maxHeight = `calc(100vh - ${mainHeight}px)`;
+        }
+
+        function updateDisplay() {
+            const userSongs = parseInt(document.getElementById('my-count-input').value) || 0;
+            document.getElementById('friend-count').textContent = calculateFriendSongs();
+            document.getElementById('my-count-display').textContent = userSongs;
+            document.getElementById('chase-date').textContent = calculateChaseDate();
+            updateProgressBar();
+            updateSongList();
+            updateColors();
+            updateListPosition();
+        }
+
+        document.getElementById('add-btn').addEventListener('click', () => {
+            document.getElementById('song-input-modal').classList.remove('hidden');
+            document.getElementById('song-name').focus();
+        });
+
+        document.getElementById('submit-song').addEventListener('click', () => {
+            const songName = document.getElementById('song-name').value.trim();
+            const currentCount = parseInt(document.getElementById('my-count-input').value) || 0;
+            const now = Date.now();
+            const lastTimestamp = history.timestamps.length > 0 ? history.timestamps[history.timestamps.length - 1] : null;
+            const duration = lastTimestamp ? now - lastTimestamp : null;
+
+            document.getElementById('my-count-input').value = currentCount + 1;
+            history.count = currentCount + 1;
+            history.timestamps.push(now);
+            history.songs.push({
+                id: history.count,
+                name: songName,
+                timestamp: now,
+                duration: duration
+            });
+            saveHistory();
+            document.getElementById('song-name').value = '';
+            document.getElementById('song-input-modal').classList.add('hidden');
+            updateDisplay();
+        });
+
+        document.getElementById('cancel-song').addEventListener('click', () => {
+            document.getElementById('song-name').value = '';
+            document.getElementById('song-input-modal').classList.add('hidden');
+        });
+
+        document.getElementById('reset-btn').addEventListener('click', () => {
+            if (confirm('確定要清零所有創作數量和歌曲列表嗎？')) {
+                history = { count: 0, timestamps: [], songs: [] };
+                document.getElementById('my-count-input').value = 0;
+                saveHistory();
+                updateDisplay();
+            }
+        });
+
+        document.getElementById('my-count-input').addEventListener('input', () => {
+            const newCount = parseInt(document.getElementById('my-count-input').value) || 0;
+            history.count = newCount;
+            saveHistory();
+            updateDisplay();
+        });
+
+        document.getElementById('my-count-input').addEventListener('blur', () => {
+            document.getElementById('my-count-display').classList.remove('hidden');
+            document.getElementById('my-count-input').classList.add('hidden');
+        });
+
+        document.getElementById('my-count-display').addEventListener('click', () => {
+            document.getElementById('my-count-display').classList.add('hidden');
+            document.getElementById('my-count-input').classList.remove('hidden');
+            document.getElementById('my-count-input').focus();
+        });
+
+        window.addEventListener('resize', updateListPosition);
+
+        // Initialize input field with stored count
+        document.getElementById('my-count-input').value = history.count || 0;
+
+        // Initial updates
+        updateTime();
+        updateDisplay();
+    </script>
+</body>
+</html>
